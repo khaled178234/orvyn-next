@@ -371,7 +371,8 @@ export default function Dialogs({
             e.preventDefault();
             const f = Object.fromEntries(new FormData(e.currentTarget));
             if (!f.code) {
-              const r = await api({ action: "phone-request", phone: f.phone }).catch((err) => ({ error: err.message }));
+              const res = await fetch("/api/social", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "phone-request", phone: f.phone }) });
+              const r: { dev_code?: string; error?: string } = await res.json().catch(() => ({}));
               alert(r.dev_code ? "رمزك: " + r.dev_code : r.error || "أُرسل الرمز إلى هاتفك");
             } else if (await done(api({ action: "phone-verify", ...f }), "مرحبًا بك")) go();
           }}>
