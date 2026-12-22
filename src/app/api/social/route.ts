@@ -1,314 +1,487 @@
-import { db } from "@/db";
-import { accounts, records } from "@/db/schema";
-import { and, eq, or, notInArray, desc, inArray } from "drizzle-orm";
+import { rm } from "node:fs/promises";
+import { db, ensureDb } from "@/db";
+import { accounts, items, sessions, mediaFiles, devices, codes } from "@/db/schema";
+import { and, eq, gt, or, notInArray, ne, lt, desc } from "drizzle-orm";
 import { cookies } from "next/headers";
-import { randomUUID, scryptSync, timingSafeEqual } from "crypto";
-import { initial, people, seeds, Entry } from "../../model";
-const safe = (x: unknown, n = 2000) =>
-  typeof x === "string" ? x.trim().slice(0, n) : "";
-const media = (v: unknown) =>
-  typeof v === "string" && /^\/api\/media\?id=[a-f0-9-]{36}$/.test(v) ? v : "";
-const fail = (error: string) => Response.json({ error }, { status: 400 });
-/* Added: phone OTP store (dev code shown when no SMS provider configured) */
-const otps = new Map<string, { code: string; exp: number; tries: number }>();
-export async function POST(req: Request) {
-  if (!req.headers.get("content-type")?.startsWith("application/json"))
-    return fail("طلب غير صالح");
-  const b = await req.json(),
-    jar = await cookies(),
-    now = Date.now();
-  let [user] = await db
+import { randomUUID, scrypt, timingSafeEqual, randomInt } from "node:crypto";
+import { promisify } from "node:util";
+import { defaults, demo, samples } from "../../data";
+import { current } from "../session";
+import { mail } from "../mail";
+const key = promisify(scrypt),
+  day = 86400000;
+const fail = (error = "invalid") => Response.json({ error }, { status: 400 });
+const hits = new Map<string, number[]>();
+function throttle(key: string, max = 8, windowMs = 300000) {
+  const now = Date.now();
+  const list = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  list.push(now);
+  hits.set(key, list);
+  return list.length > max;
+}
+function weakPw(pw: string) {
+  return (
+    pw.length < 8 ||
+    pw.length > 200 ||
+    !/[A-Za-z]/.test(pw) ||
+    !/\d/.test(pw) ||
+    /^(.)\1*$/.test(pw)
+  );
+}
+
+export async function GET() {
+  await ensureDb();
+  const u = await current(),
+    id = u?.id || "";
+  const users = await db
+    .select({
+      name: accounts.name,
+      id: accounts.id,
+      avatar: accounts.avatar,
+      bio: accounts.bio,
+    })
+    .from(accounts);
+  const list = await db
     .select()
-    .from(accounts)
-    .where(eq(accounts.token, jar.get("orvyn")?.value || ""));
-  function session(token: string) {
-    jar.set("orvyn", token, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 31536000,
-    });
-  }
-  if (b.action === "logout") {
-    if (user)
-      await db
-        .update(accounts)
-        .set({ token: randomUUID() })
-        .where(eq(accounts.id, user.id));
-    jar.delete("orvyn");
-    return Response.json({ ok: true });
-  }
-  const email = safe(b.email, 160).toLowerCase(),
-    pw = safe(b.password, 128);
-  if (b.action === "login") {
-    const [found] = await db
-      .select()
-      .from(accounts)
-      .where(eq(accounts.email, email));
-    if (
-      !found?.password ||
-      !timingSafeEqual(
-        scryptSync(pw, found.id, 64),
-        Buffer.from(found.password, "hex"),
-      )
-    )
-      return fail("البريد الإلكتروني أو كلمة المرور غير صحيحة");
-    user = found;
-    session(user.token);
-  }
-  /* Added: guest read-only — no account is created, writes are refused */
-  if (b.action === "guest") {
-    const all = await db.select().from(records).orderBy(desc(records.time)).limit(300);
-    return Response.json({ guest: true, me: initial, people, entries: all.map((r) => r.data) });
-  }
-  if (b.action === "providers") {
-    return Response.json({ email: true, guest: true,
-      google: !!process.env.GOOGLE_CLIENT_ID, apple: !!process.env.APPLE_CLIENT_ID,
-      phone: true, phone_dev: !process.env.TWILIO_ACCOUNT_SID });
-  }
-  if (b.action === "phone-request") {
-    const phone = safe(b.phone, 20);
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return fail("أدخل رقم هاتف دولي صالح مثل +9665xxxxxxxx");
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    otps.set(phone, { code, exp: Date.now() + 5 * 60 * 1000, tries: 0 });
-    return Response.json({ ok: true, ...(process.env.TWILIO_ACCOUNT_SID ? {} : { dev_code: code }) });
-  }
-  if (b.action === "phone-verify") {
-    const phone = safe(b.phone, 20), rec = otps.get(phone);
-    if (!rec || rec.exp < Date.now()) return fail("انتهت صلاحية الرمز، اطلب رمزاً جديداً");
-    if (++rec.tries > 5) { otps.delete(phone); return fail("محاولات كثيرة، اطلب رمزاً جديداً"); }
-    if (safe(b.code, 10) !== rec.code) return fail("رمز التحقق غير صحيح");
-    otps.delete(phone);
-    const mail = phone.replace("+", "") + "@phone.orvyn.local";
-    const [found] = await db.select().from(accounts).where(eq(accounts.email, mail));
-    if (found) { session(found.token); user = found; }
-    else {
-      const id = randomUUID(), token = randomUUID();
-      [user] = await db.insert(accounts).values({ id, token, email: mail,
-        profile: { ...initial, id, name: "مستخدم Orvyn", handle: "user_" + id.slice(0, 6) } }).returning();
-      session(token);
-    }
-  }
-  if ((b.action === "google" || b.action === "apple") && !process.env[b.action.toUpperCase() + "_CLIENT_ID"])
-    return fail(b.action === "google" ? "تسجيل Google يحتاج مفاتيح Google Cloud في إعدادات الخادم"
-                                      : "تسجيل Apple يحتاج حساب Apple Developer ومفاتيحه في إعدادات الخادم");
-  if (!user) {
-    const id = randomUUID(),
-      token = randomUUID();
-    [user] = await db
-      .insert(accounts)
-      .values({
-        id,
-        token,
-        profile: { ...initial, id, handle: "ahmad_" + id.slice(0, 5) },
-      })
-      .returning();
-    session(token);
-  }
-  const uid = user.id,
-    where = eq(accounts.id, uid),
-    profile = user.profile;
-  if (b.action === "erase") {
-    if (
-      user.password &&
-      !timingSafeEqual(
-        scryptSync(pw, uid, 64),
-        Buffer.from(user.password, "hex"),
-      )
-    )
-      return fail("كلمة المرور غير صحيحة");
-    await db.transaction(async (tx) => {
-      await tx
-        .delete(records)
-        .where(or(eq(records.uid, uid), eq(records.target, uid)));
-      await tx.delete(accounts).where(where);
-    });
-    jar.delete("orvyn");
-    return Response.json({ ok: true });
-  }
-  if (b.action === "register") {
-    if (
-      user.email ||
-      !/^\S+@\S+\.\S+$/.test(email) ||
-      pw.length < 8 ||
-      !safe(b.name)
-    )
-      return fail("أدخل الاسم وبريدًا صالحًا وكلمة مرور من ٨ أحرف على الأقل");
-    profile.name = safe(b.name, 40);
-    profile.handle = "user_" + uid.slice(0, 6);
-    try {
-      await db
-        .update(accounts)
-        .set({
-          profile,
-          email,
-          password: scryptSync(pw, uid, 64).toString("hex"),
-        })
-        .where(where);
-      user.email = email;
-    } catch {
-      return fail("هذا البريد مستخدم بالفعل");
-    }
-  }
-  if (b.action === "profile") {
-    if (
-      b.weights &&
-      Array.isArray(b.weights) &&
-      b.weights.length === 6 &&
-      b.weights.every(
-        (n: unknown) => typeof n === "number" && n >= 0 && n <= 100,
-      )
-    ) {
-      profile.weights = b.weights;
-      profile.mode = safe(b.mode, 25);
-    }
-    if (safe(b.name, 40)) {
-      profile.name = safe(b.name, 40);
-      profile.bio = safe(b.bio, 200);
-      profile.city = safe(b.city, 35);
-      profile.country = safe(b.country, 35);
-      profile.pic = media(b.pic) || profile.pic;
-      profile.closed = !!b.closed;
-    }
-    await db.update(accounts).set({ profile }).where(where);
-  }
-  const target = safe(b.target, 100),
-    kind = safe(b.kind, 20),
-    text = safe(b.text);
-  if (b.action === "delete")
-    await db
-      .delete(records)
-      .where(and(eq(records.uid, uid), eq(records.id, target)));
-  if (b.action === "edit") {
-    const [r] = await db
-      .select()
-      .from(records)
-      .where(
-        and(
-          eq(records.uid, uid),
-          eq(records.id, target),
-          eq(records.kind, "post"),
-        ),
-      );
-    if (r && text)
-      await db
-        .update(records)
-        .set({ data: { ...r.data, text } })
-        .where(eq(records.id, target));
-  }
-  if (b.action === "add") {
-    const toggle = [
-      "save",
-      "like",
-      "follow",
-      "join",
-      "hide",
-      "repost",
-      "vote",
-      "read",
-      "block",
-      "report",
-    ].includes(kind);
-    if (
-      !toggle &&
-      !["post", "story", "group", "comment", "message"].includes(kind)
-    )
-      return fail("عملية غير صالحة");
-    const id = toggle ? `${uid}:${kind}:${target}` : randomUUID();
-    const row: Entry = { id, uid, kind, target, time: now, text };
-    if (["post", "group", "story"].includes(kind)) {
-      row.media = media(b.media);
-      row.video = !!b.video;
-      row.group = safe(b.group, 60);
-      row.topic =
-        Number.isInteger(b.topic) && b.topic >= 0 && b.topic < 6 ? b.topic : 0;
-      if (Array.isArray(b.poll))
-        row.poll = b.poll
-          .map((x: unknown) => safe(x, 80))
-          .filter(Boolean)
-          .slice(0, 4);
-    }
-    if (!toggle && !text && !row.media) return fail("أضف محتوى أولاً");
-    if (kind === "message") {
-      const [dest] = await db
-        .select()
-        .from(accounts)
-        .where(eq(accounts.id, target));
-      const [blocked] = await db
-        .select()
-        .from(records)
-        .where(eq(records.id, `${target}:block:${uid}`));
-      if (blocked || dest?.profile.closed)
-        return fail("هذا الحساب لا يستقبل رسائل");
-    }
-    if (toggle && b.remove) await db.delete(records).where(eq(records.id, id));
-    else
-      await db
-        .insert(records)
-        .values({ ...row, data: row })
-        .onConflictDoUpdate({
-          target: records.id,
-          set: { data: row, time: now },
-        });
-  }
-  const rows = await db
-    .select({ e: records.data })
-    .from(records)
+    .from(items)
     .where(
       and(
-        notInArray(records.kind, ["rtc", "room"]),
         or(
-          notInArray(records.kind, [
-            "message",
-            "save",
-            "hide",
-            "block",
-            "read",
-            "report",
-          ]),
-          eq(records.uid, uid),
-          and(eq(records.kind, "message"), eq(records.target, uid)),
+          notInArray(items.kind, ["save", "dm", "signal"]),
+          eq(items.uid, id),
+          and(
+            or(eq(items.kind, "dm"), eq(items.kind, "signal")),
+            eq(items.target, id),
+          ),
         ),
+        or(ne(items.kind, "live"), gt(items.time, Date.now() - 40000)),
+        or(ne(items.kind, "say"), gt(items.time, Date.now() - 3600000)),
+        or(ne(items.kind, "story"), gt(items.time, Date.now() - day)),
+        or(ne(items.kind, "signal"), gt(items.time, Date.now() - 60000)),
       ),
     )
-    .orderBy(desc(records.time));
-  const entries = rows
-    .map((x) => x.e)
-    .filter((e) => e.kind !== "story" || now - e.time < 86400000);
-  const ids = Array.from(
-    new Set([
-      ...entries.map((e) => e.uid),
-      ...entries
-        .filter((e) => ["message", "follow"].includes(e.kind))
-        .map((e) => e.target),
-      uid,
-    ]),
+    .orderBy(desc(items.time));
+  const dev = await db.select().from(devices).where(eq(devices.uid, id));
+  return Response.json(
+    {
+      users,
+      list,
+      id,
+      prefs: u?.prefs || defaults,
+      email: u?.email || "",
+      verified: !!u?.verified,
+      twoFactor: !!u?.twoFactor,
+      provider: u?.provider || "email",
+      devices: dev.map((d) => ({ id: d.id, agent: d.agent, current: d.current })),
+    },
+    { headers: { "Cache-Control": "private, no-store" } },
   );
-  const users = await db
-    .select({ p: accounts.profile })
-    .from(accounts)
-    .where(inArray(accounts.id, ids));
-  const members = await db
-    .select({ p: accounts.profile })
-    .from(accounts)
-    .where(notInArray(accounts.id, ids));
-  const publicProfile = ({ p }: { p: typeof profile }) =>
-    p.id === uid
-      ? p
-      : {
-          ...p,
-          weights: initial.weights,
-          mode: initial.mode,
-          closed: undefined,
-        };
-  return Response.json({
-    me: profile,
-    registered: !!user.email,
-    users: [
-      ...people,
-      ...users.map(publicProfile),
-      ...members.filter((x) => x.p.name !== initial.name).map(publicProfile),
-    ],
-    entries: [...entries, ...seeds(now)],
-  });
+}
+export async function POST(req: Request) {
+  await ensureDb();
+  let verifyHint: { id: string; code: string } | null = null;
+  if (!req.headers.get("content-type")?.startsWith("application/json"))
+    return fail();
+  const b = await req.json(),
+    jar = await cookies(),
+    kind = String(b.kind),
+    name = String(b.name || "")
+      .trim()
+      .slice(0, 40),
+    email = String(b.email || "")
+      .trim()
+      .toLowerCase(),
+    pw = String(b.password || ""),
+    target = String(b.target || "").slice(0, 100),
+    body = String(b.body || "")
+      .trim()
+      .slice(0, kind === "signal" ? 64000 : 5000),
+    media = /^\/api\/media\?id=[\da-f-]{36}\.(jpg|mp4)$/.test(b.media)
+      ? String(b.media)
+      : "";
+  const ok = () => Response.json({ ok: true });
+  if (kind === "register" || kind === "login") {
+    if (throttle("a:" + email + ":" + req.headers.get("x-forwarded-for")))
+      return fail("محاولات كثيرة، حاول بعد قليل");
+    if (
+      !/^\S+@\S+\.\S+$/.test(email) ||
+      email.length > 254 ||
+      weakPw(pw) ||
+      pw.length > 200
+    )
+      return fail();
+    let uid = randomUUID().toString();
+    if (kind === "register") {
+      if (!name) return fail();
+      const hash = ((await key(pw, uid, 64)) as Buffer).toString("hex");
+      const [created] = await db
+        .insert(accounts)
+        .values({
+          id: uid,
+          email,
+          name,
+          hash,
+          bio: "",
+          avatar:
+            "/a" + [3, 15, 52, 59, 33][Math.floor(Math.random() * 5)] + ".jpg",
+          prefs: defaults,
+          verified: 0,
+          provider: "email",
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!created) return fail("exists");
+      const vcode = String(randomInt(100000, 1000000));
+      await db
+        .insert(codes)
+        .values({
+          phone: "v:" + uid,
+          code: vcode,
+          expires: Date.now() + 600000,
+          tries: 0,
+          extra: "verify",
+        })
+        .onConflictDoUpdate({
+          target: codes.phone,
+          set: { code: vcode, expires: Date.now() + 600000, tries: 0 },
+        });
+      if (
+        !(await mail(
+          email,
+          "Orvyn — تأكيد البريد الإلكتروني",
+          `رمز تأكيد حسابك: ${vcode} (صالح 10 دقائق)`,
+        ))
+      )
+        verifyHint = { id: uid, code: vcode };
+    } else {
+      const [u] = await db
+        .select()
+        .from(accounts)
+        .where(eq(accounts.email, email));
+      if (
+        !u ||
+        !timingSafeEqual(
+          (await key(pw, u.id, 64)) as Buffer,
+          Buffer.from(u.hash, "hex"),
+        )
+      )
+        return fail("wrong");
+      uid = u.id;
+    }
+    const [acct] = await db
+      .select()
+      .from(accounts)
+      .where(eq(accounts.id, uid));
+    const id = randomUUID();
+    const agent = (req.headers.get("user-agent") || "").slice(0, 180);
+    if (agent)
+      await db
+        .insert(devices)
+        .values({ id, uid, agent, current: Date.now() })
+        .onConflictDoUpdate({ target: devices.id, set: { current: Date.now() } });
+    await db
+      .insert(sessions)
+      .values({ id, uid, expires: Date.now() + 30 * day });
+    jar.set("orvyn", id, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: req.headers.get("x-forwarded-proto") === "https",
+      maxAge: 2592000,
+      path: "/",
+    });
+    if (verifyHint)
+      return Response.json({ ok: true, verify: verifyHint.code });
+    if (kind === "login" && acct?.twoFactor) {
+      const tf = String(randomInt(100000, 1000000));
+      await db
+        .insert(codes)
+        .values({
+          phone: "t:" + uid,
+          code: tf,
+          expires: Date.now() + 600000,
+          tries: 0,
+          extra: "2fa",
+        })
+        .onConflictDoUpdate({
+          target: codes.phone,
+          set: { code: tf, expires: Date.now() + 600000, tries: 0 },
+        });
+      if (
+        await mail(
+          email,
+          "Orvyn — رمز التحقق بخطوتين",
+          `رمز الدخول: ${tf} (صالح 10 دقائق)`,
+        )
+      )
+        return Response.json({ ok: true, twoFactor: true });
+      return Response.json({ ok: true, twoFactor: tf });
+    }
+    return ok();
+  }
+  const user = await current();
+  if (!user) return fail("login");
+  const uid = user.id;
+  if (
+    media &&
+    !(
+      await db
+        .select()
+        .from(mediaFiles)
+        .where(
+          and(eq(mediaFiles.id, media.split("=")[1]), eq(mediaFiles.uid, uid)),
+        )
+    )[0]
+  )
+    return fail();
+  if (kind === "password") {
+    const next = String(b.next || "");
+    if (next.length < 8 || next.length > 200) return fail();
+    if (
+      !timingSafeEqual(
+        (await key(pw, uid, 64)) as Buffer,
+        Buffer.from(user.hash, "hex"),
+      )
+    )
+      return fail("wrong");
+    const hash = ((await key(next, uid, 64)) as Buffer).toString("hex");
+    await db.transaction(async (tx) => {
+      await tx.update(accounts).set({ hash }).where(eq(accounts.id, uid));
+      await tx
+        .delete(sessions)
+        .where(
+          and(eq(sessions.uid, uid), ne(sessions.id, jar.get("orvyn")!.value)),
+        );
+    });
+    return ok();
+  }
+  if (kind === "verifyEmail" || kind === "confirm2FA" || kind === "revoke") {
+    if (kind === "revoke") {
+      const row = await db
+        .delete(devices)
+        .where(and(eq(devices.id, target), eq(devices.uid, uid)))
+        .returning();
+      if (!row.length) return fail();
+      await db.delete(sessions).where(eq(sessions.id, target));
+      return ok();
+    }
+    const key = (kind === "verifyEmail" ? "v:" : "t:") + uid;
+    const [record] = await db.select().from(codes).where(eq(codes.phone, key));
+    if (!record || record.expires < Date.now())
+      return fail("انتهت صلاحية الرمز، اطلب رمزًا جديدًا");
+    if (record.tries >= 5) return fail("محاولات كثيرة، اطلب رمزًا جديدًا");
+    const given = String(b.target ?? b.body ?? "");
+    if (record.code !== given) return fail("الرمز غير صحيح");
+    await db.delete(codes).where(eq(codes.phone, key));
+    if (kind === "verifyEmail") {
+      await db
+        .update(accounts)
+        .set({ verified: Date.now() })
+        .where(eq(accounts.id, uid));
+    } else if (!user.twoFactor) {
+      await db
+        .update(accounts)
+        .set({ twoFactor: Date.now() })
+        .where(eq(accounts.id, uid));
+    }
+    return ok();
+  }
+  if (kind === "resend" || kind === "toggle2FA") {
+    if (kind === "toggle2FA") {
+      if (user.twoFactor) {
+        await db.update(accounts).set({ twoFactor: 0 }).where(eq(accounts.id, uid));
+        return ok();
+      }
+      const tf = String(randomInt(100000, 1000000));
+      await db
+        .insert(codes)
+        .values({ phone: "t:" + uid, code: tf, expires: Date.now() + 600000, tries: 0, extra: "2fa" })
+        .onConflictDoUpdate({ target: codes.phone, set: { code: tf, expires: Date.now() + 600000, tries: 0 } });
+      if (!(await mail(user.email, "Orvyn — تفعيل التحقق بخطوتين", `رمز التفعيل: ${tf} (صالح 10 دقائق)`)))
+        return Response.json({ ok: true, code: tf });
+      return ok();
+    }
+    const vcode = String(randomInt(100000, 1000000));
+    await db.insert(codes).values({phone:"v:"+uid,code:vcode,expires:Date.now()+600000,tries:0,extra:"verify"}).onConflictDoUpdate({target:codes.phone,set:{code:vcode,expires:Date.now()+600000,tries:0}});
+    if (!(await mail(user.email, "Orvyn — تأكيد البريد الإلكتروني", `رمز تأكيد حسابك: ${vcode} (صالح 10 دقائق)`))) return Response.json({ ok: true, code: vcode });
+    return ok();
+  }
+  if (kind === "logout" || kind === "erase") {
+    if (kind === "erase") {
+      if (
+        !timingSafeEqual(
+          (await key(pw, user.id, 64)) as Buffer,
+          Buffer.from(user.hash, "hex"),
+        )
+      )
+        return fail("wrong");
+      const files = await db
+        .select()
+        .from(mediaFiles)
+        .where(eq(mediaFiles.uid, uid));
+      await db.delete(items).where(eq(items.target, uid));
+      await db.delete(accounts).where(eq(accounts.id, uid));
+      await Promise.allSettled(
+        files.map((file) =>
+          rm(process.cwd() + "/.media/" + file.id, { force: true }),
+        ),
+      );
+    } else
+      await db.delete(sessions).where(eq(sessions.id, jar.get("orvyn")!.value));
+    jar.delete("orvyn");
+    return ok();
+  }
+  if (kind === "profile" && name) {
+    await db
+      .update(accounts)
+      .set({
+        name,
+        bio: body.slice(0, 240),
+        avatar: media.endsWith("jpg") ? media : user.avatar,
+      })
+      .where(eq(accounts.id, uid));
+    return ok();
+  }
+  if (
+    kind === "prefs" &&
+    Array.isArray(b.prefs) &&
+    b.prefs.length === 3 &&
+    b.prefs.every((x: number) => Number.isInteger(x) && x >= 0 && x <= 100)
+  ) {
+    await db
+      .update(accounts)
+      .set({ prefs: b.prefs })
+      .where(eq(accounts.id, uid));
+    return ok();
+  }
+  if (kind === "delete" || kind === "edit") {
+    const own = and(eq(items.uid, uid), eq(items.id, target));
+    if (kind === "delete") {
+      const [del] = await db.delete(items).where(own).returning();
+      if (del && ["post", "reel"].includes(del.kind))
+        await db.delete(items).where(eq(items.target, target));
+    } else if (body)
+      await db
+        .update(items)
+        .set({ body })
+        .where(and(own, eq(items.kind, "post")));
+    return ok();
+  }
+  if (kind === "live") {
+    if (!body) return fail();
+    const id = "live:" + uid,
+      time = Date.now();
+    await db
+      .insert(items)
+      .values({
+        id,
+        uid,
+        kind,
+        target: randomUUID(),
+        body: body.slice(0, 100),
+        media: "",
+        options: [],
+        time,
+      })
+      .onConflictDoUpdate({ target: items.id, set: { time } });
+    return ok();
+  }
+  if (
+    kind === "say" &&
+    (!body ||
+      !(
+        await db
+          .select()
+          .from(items)
+          .where(and(eq(items.kind, "live"), eq(items.target, target)))
+      )[0])
+  )
+    return fail();
+  if (kind === "signal") {
+    try {
+      const data = JSON.parse(body);
+      if (!data || typeof data !== "object") return fail();
+    } catch {
+      return fail();
+    }
+    await db
+      .delete(items)
+      .where(
+        and(eq(items.kind, "signal"), lt(items.time, Date.now() - 120000)),
+      );
+  }
+  if (
+    ![
+      "say",
+      "like",
+      "comment",
+      "save",
+      "vote",
+      "post",
+      "reel",
+      "story",
+      "group",
+      "join",
+      "follow",
+      "dm",
+      "signal",
+    ].includes(kind)
+  )
+    return fail();
+  if (["dm", "signal", "follow"].includes(kind)) {
+    if (
+      target === uid ||
+      (!(kind === "follow" && samples.some((s) => s.id === target)) &&
+        !(await db.select().from(accounts).where(eq(accounts.id, target)))[0])
+    )
+      return fail();
+  }
+  const options =
+    kind === "post" && Array.isArray(b.options)
+      ? b.options
+          .map((s: unknown) => String(s).trim().slice(0, 100))
+          .filter(Boolean)
+          .slice(0, 4)
+      : [];
+  if (
+    options.length === 1 ||
+    (["story", "reel"].includes(kind) && !media) ||
+    (kind === "reel" && !media.endsWith(".mp4")) ||
+    (!body &&
+      ["comment", "signal", "group", "dm", "post"].includes(kind) &&
+      !media)
+  )
+    return fail();
+  if (["like", "comment", "save", "vote"].includes(kind)) {
+    const post =
+      demo.find((p) => p.id === target) ||
+      (await db.select().from(items).where(eq(items.id, target)))[0];
+    if (
+      !post ||
+      !["post", "reel"].includes(post.kind) ||
+      (kind === "vote" && !post.options.includes(body))
+    )
+      return fail();
+  }
+  const toggle = ["follow", "join", "save", "like", "vote"].includes(kind),
+    id = toggle ? `${kind}:${uid}:${target}` : randomUUID();
+  if (
+    toggle &&
+    kind !== "vote" &&
+    (await db.delete(items).where(eq(items.id, id)).returning()).length
+  )
+    return ok();
+  await db
+    .insert(items)
+    .values({
+      uid,
+      kind,
+      target,
+      id,
+      body: kind === "group" ? body.slice(0, 60) : body,
+      media,
+      options,
+      time: Date.now(),
+    })
+    .onConflictDoNothing();
+  return ok();
 }
