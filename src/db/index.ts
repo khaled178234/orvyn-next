@@ -34,6 +34,25 @@ export function ensureDb() {
       CREATE TABLE IF NOT EXISTS items (id text PRIMARY KEY, uid text NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind text NOT NULL, target text NOT NULL, body text NOT NULL, media text NOT NULL, options jsonb NOT NULL, time bigint NOT NULL);
       CREATE TABLE IF NOT EXISTS media_files (id text PRIMARY KEY, uid text NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created bigint NOT NULL);
     `);
+
+    await pool.query(`
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS hash text NOT NULL DEFAULT '';
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS avatar text NOT NULL DEFAULT '/a11.jpg';
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS bio text NOT NULL DEFAULT '';
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS prefs jsonb NOT NULL DEFAULT '[50,50,50]';
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS phone text;
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'email';
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS verified bigint NOT NULL DEFAULT 0;
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS "twoFactor" bigint NOT NULL DEFAULT 0;
+      DO $$ DECLARE c text; BEGIN
+        FOREACH c IN ARRAY ARRAY['password','profile','token'] LOOP
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='accounts' AND column_name=c) THEN
+            EXECUTE format('ALTER TABLE accounts ALTER COLUMN %I DROP NOT NULL', c);
+          END IF;
+        END LOOP;
+      END $$;
+    `);
   })();
   return ensured;
 }
