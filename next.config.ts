@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
-
-const nextConfig: NextConfig = {};
-
-export default nextConfig;
+const config: NextConfig = {
+  serverExternalPackages: ["@ffmpeg-installer/ffmpeg"],
+  devIndicators: false,
+};
+export default config;

@@ -1,18 +1,18 @@
-databases:
-  - name: orvyn-next-db
-    plan: free
 services:
   - type: web
     name: orvyn-next
     runtime: node
     plan: free
     buildCommand: npm install && npm run build
-    startCommand: npm run start
+    startCommand: npm start
     healthCheckPath: /api/health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: DATABASE_URL
         fromDatabase:
-          name: orvyn-next-db
+          name: orvyn-db
           property: connectionString
-      - key: NODE_VERSION
-        value: "20"
+databases:
+  - name: orvyn-db
+    plan: free
