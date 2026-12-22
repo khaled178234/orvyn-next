@@ -1,1176 +1,1122 @@
 "use client";
-import { useEffect, useRef, useState, ReactNode } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   House,
   Compass,
+  Clapperboard,
   UsersRound,
   Bookmark,
   UserRound,
   Settings,
-  SquarePlay,
-  Feather,
-  Search,
-  Moon,
-  Sun,
-  Mail,
-  Bell,
-  ChevronDown,
   Plus,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  SlidersHorizontal,
-  TrendingUp,
-  ArrowUpLeft,
-  Image as Photo,
-  ChartNoAxesColumn,
-  Smile,
-  Send,
-  Globe2,
-  Ellipsis,
-  Heart,
+  Search,
+  Bell,
   MessageCircle,
-  Repeat2,
-  Share2,
+  Moon,
+  Sun,
   Sparkles,
-  Clock3,
-  Check,
-  BadgeCheck,
+  SlidersHorizontal,
+  Image as Pic,
+  Video,
+  ChartNoAxesColumn,
+  Send,
+  TrendingUp,
+  ArrowLeft,
+  ArrowRight,
   X,
   Menu,
   LogOut,
-  LogIn,
-  Trash2,
-  EyeOff,
-  Flag,
-  Link2,
-  Info,
-  Camera,
-  UserPlus,
-  MapPin,
-  Play,
-  ArrowRight,
-  PenLine,
-  Video,
-  MessagesSquare,
-  Hash,
+  Globe,
+  Clock3,
   Radio,
-  Navigation,
 } from "lucide-react";
+import { Logo, Lang, Locale, useT, Act } from "./widgets";
+import { Auth } from "./auth";
+import Reset from "./reset";
 import {
-  Entry,
+  defaults,
+  groups,
+  groupImg,
+  samples,
+  stories,
+  demo,
+  guest,
   Person,
-  initial,
-  people,
-  seeds,
-  topics,
-  defaults, recommendPeople } from "./model";
-import Dialogs from "./dialogs";
-import Rooms from "./rooms";
-const nav = [
-  ["الرئيسية", House],
-  ["استكشاف", Compass],
-  ["ريلز", SquarePlay],
-  ["بث مباشر", Radio],
-  ["المجتمعات", UsersRound],
-  ["البوصلة", Navigation],
-  ["المحفوظات", Bookmark],
-  ["الملف الشخصي", UserRound],
-  ["الإعدادات", Settings],
-] as const;
-const tabs = [
-  ["لك", Sparkles],
-  ["أتابعهم", UsersRound],
-  ["الأحدث", Clock3],
-] as const;
-export const trends = [
-  "الذكاء_الاصطناعي",
-  "تصوير",
-  "سفر",
-  "تصميم",
-  "تقنية",
-  "طبيعة",
-  "قراءة",
-];
-export function Avatar({ p, size = 44 }: { p: Person; size?: number }) {
-  return (
-    <img
-      className="avatar"
-      src={p.pic}
-      alt={p.name}
-      style={{ width: size, height: size }}
-    />
-  );
-}
-export function Name({ p }: { p: Person }) {
-  return (
-    <b className="name">
-      {p.name}
-      {p.verified && <BadgeCheck size={17} fill="#3988f7" color="white" />}
-    </b>
-  );
-}
-export function ago(time: number) {
-  const m = Math.max(0, Math.floor((Date.now() - time) / 60000));
-  return m < 1
-    ? "الآن"
-    : m < 60
-      ? "منذ " + m + " دقيقة"
-      : m < 1440
-        ? "منذ " + Math.floor(m / 60) + " س"
-        : "منذ " + Math.floor(m / 1440) + " ي";
-}
-export function Media({ item }: { item: Entry }) {
-  return item.media ? (
-    item.video ? (
-      <video
-        className="clip"
-        controls
-        preload="metadata"
-        playsInline
-        loop
-        src={item.media}
-      />
-    ) : (
-      <img src={item.media} alt={item.text || "صورة"} />
-    )
-  ) : null;
-}
-export type Payload = Record<string, unknown>;
-export type Store = {
-  me: Person;
-  users: Person[];
-  entries: Entry[];
-  registered: boolean;
-};
-const start = {
-  me: initial,
-  users: [initial, ...people],
-  entries: seeds(0),
-  registered: false,
+  Item,
+} from "./data";
+import { Avatar, UserName, Post, Open } from "./posts";
+import { Live } from "./live";
+import { Panels } from "./panels";
+const initial = {
+  id: "",
+  users: [] as Person[],
+  list: [] as Item[],
+  prefs: defaults,
+  email: "",
+  devices: [] as { id: string; agent: string; current: number }[],
+  verified: false,
+  twoFactor: false,
+  provider: "email",
 };
 export default function Page() {
-  const [store, set] = useState<Store>(start),
-    [view, V] = useState("الرئيسية"),
-    [modal, M] = useState(""),
-    [selected, S] = useState(""),
-    [tab, T] = useState(0),
-    [query, Q] = useState(""),
-    [focus, F] = useState(""),
-    [dark, D] = useState(false),
-    [notice, N] = useState(""),
-    [comments, C] = useState(""),
-    [read, R] = useState(0),
-    [busy, B] = useState(false);
-  const initialized = useRef(false),
+  const [lang, set] = useState(0);
+  useEffect(() => {
+    set(Number(localStorage.lang) || 0);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dir = lang ? "ltr" : "rtl";
+    document.documentElement.lang = ["ar", "en", "fr"][lang];
+  }, [lang]);
+  return (
+    <Locale.Provider value={lang}>
+      <App
+        lang={lang}
+        setLang={(n) => {
+          set(n);
+          localStorage.lang = n;
+        }}
+      />
+    </Locale.Provider>
+  );
+}
+function App({
+  lang,
+  setLang,
+}: {
+  lang: number;
+  setLang: (i: number) => void;
+}) {
+  const t = useT(),
+    [data, put] = useState(initial),
+    [page, route] = useState("home"),
+    [target, focus] = useState(""),
+    [modal, dialog] = useState(""),
+    [id, select] = useState(""),
+    [dark, theme] = useState(false),
+    [query, search] = useState(""),
+    [tab, switchTab] = useState(0),
+    [msg, notify] = useState(""),
+    [drop, menu] = useState(""),
+    [local, store] = useState<Item[]>([]),
+    [prefs, tune] = useState(defaults),
+    [seen, read] = useState(0),
+    [hidden, hide] = useState<string[]>([]),
+    [code, setCode] = useState("");
+  const keepModal = useRef(false),
     tray = useRef<HTMLDivElement>(null),
     timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     seq = useRef(0);
-  const { me, users, entries, registered } = store;
-  function toast(msg: string) {
-    N(msg);
+  const toast = (text: string) => {
+    notify(text);
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => N(""), 3200);
+    timer.current = setTimeout(() => notify(""), 3500);
+  };
+  async function refresh() {
+    const n = ++seq.current;
+    try {
+      const res = await fetch("/api/social", { cache: "no-store" });
+      if (!res.ok) throw Error();
+      const json = await res.json();
+      if (seq.current === n) put(json);
+    } catch {
+      if (n === 1)
+        toast(
+          t("تعذّر الاتصال بالخادم", "Connection failed", "Échec de connexion"),
+        );
+    }
   }
-  async function api(payload: Payload = {}, quiet = false) {
-    /* Added: guest read-only guard */
-    const guest = typeof localStorage !== "undefined" && localStorage.getItem("orvyn-guest") === "1";
-    const authActions = ["guest", "providers", "login", "register", "phone-request", "phone-verify", "google", "apple"];
-    if (guest && !payload.action) payload = { action: "guest" };
-    if (guest && payload.action && !authActions.includes(payload.action as string)) {
-      toast("سجّل لتتفاعل");
-      open("إنشاء حساب");
+  function loadPath() {
+    const url = new URL(location.href);
+    route(
+      url.pathname === "/login"
+        ? "login"
+        : url.pathname === "/register"
+          ? "register" : url.pathname === "/forgot" ? "forgot"
+          : url.searchParams.has("post")
+            ? "single"
+            : url.searchParams.get("view") || "home",
+    );
+    focus(url.searchParams.get("post") || url.searchParams.get("id") || "");
+    if (!keepModal.current) dialog("");
+    else keepModal.current = false;
+    menu("");
+    const via = url.searchParams.get("auth");
+    if (via) {
+      history.replaceState({}, "", location.pathname);
+      toast(
+        t(
+          via === "google"
+            ? "تم تسجيل الدخول عبر Google"
+            : "تم تسجيل الدخول عبر Apple",
+          via === "google"
+            ? "Signed in with Google"
+            : "Signed in with Apple",
+          via === "google"
+            ? "Connecté avec Google"
+            : "Connecté avec Apple",
+        ),
+      );
+    }
+  }
+  useEffect(() => {
+    loadPath();
+    refresh();
+    theme(localStorage.dark === "1");
+    store(JSON.parse(localStorage.visitor || "[]"));
+    tune(JSON.parse(localStorage.prefs || "[50,50,50]"));
+    read(+localStorage.seen || 0);
+    const tick = setInterval(refresh, 4000);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        dialog("");
+        menu("");
+      }
+    };
+    window.addEventListener("popstate", loadPath);
+    window.addEventListener("keydown", key);
+    return () => {
+      clearInterval(tick);
+      window.removeEventListener("popstate", loadPath);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+  const go: Open = (where, value = "") => {
+    history.pushState(
+      {},
+      "",
+      where === "home"
+        ? "/"
+        : ["register", "login"].includes(where)
+          ? "/" + where
+          : "/?view=" + where + "&id=" + encodeURIComponent(value),
+    );
+    loadPath();
+    search(where === "search" ? value : "");
+    switchTab(0);
+    window.scrollTo(0, 0);
+  };
+  const me = data.users.find((u) => u.id === data.id) || guest,
+    anon = me === guest,
+    users = [...data.users, ...samples],
+    person = (uid: string) => users.find((u) => u.id === uid) || guest,
+    list = anon ? [...local, ...data.list] : data.list;
+  const close = () => dialog("");
+  const open: Open = (name, value = "") => {
+    menu("");
+    if (
+      anon &&
+      [
+        "post",
+        "story",
+        "reel",
+        "image",
+        "video",
+        "poll",
+        "account",
+        "group",
+        "dm",
+        "chat",
+        "call",
+        "voice",
+        "live",
+      ].includes(name)
+    ) {
+      dialog("auth");
+      return;
+    }
+    dialog(name);
+    select(value);
+    if (name === "alerts") {
+      localStorage.seen = Date.now();
+      read(Date.now());
+    }
+  };
+  async function send(kind: string, extra: Record<string, unknown> = {}) {
+    try {
+      const out = await fetch("/api/social", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...extra, kind }),
+      });
+      if (!out.ok) return false;
+      const json = await out.json().catch(() => ({}));
+      if (json?.code) setCode(String(json.code));
+      return true;
+    } catch {
       return false;
     }
-    if (authActions.includes(payload.action as string) && payload.action !== "guest")
-      localStorage.removeItem("orvyn-guest");
-    const request = ++seq.current;
-    if (!quiet) B(true);
+  }
+  const act: Act = async (kind, b = {}) => {
+    if (kind === "code" || kind === "resend") {
+      if (kind === "resend") {
+        const again = await send("resend");
+        if (again) toast(t("أُعيد إرسال الرمز", "Code resent", "Code renvoyé"));
+        return again;
+      }
+      const saved = code;
+      setCode(String(b.target || ""));
+      const done = await send(
+        data.verified ? "confirm2FA" : "verifyEmail",
+        { target: b.target },
+      );
+      if (!done) setCode(saved);
+      else {
+        close();
+        setCode("");
+        toast(t("تم التحقق بنجاح", "Verified", "Vérifié"));
+        await refresh();
+      }
+      return done;
+    }
+    if (kind === "toast") { notify(String(b.text || "")); return true; }
+    if (kind === "session") { await refresh(); return true; }
+    if (anon && !["login", "register"].includes(kind)) {
+      if (kind === "prefs") {
+        localStorage.prefs = JSON.stringify(b.prefs);
+        tune(b.prefs as number[]);
+        return true;
+      }
+      if (["follow", "join", "save", "like", "vote"].includes(kind)) {
+        const id = kind + ":" + b.target;
+        const next = local.some((a) => a.id === id)
+          ? local.filter((a) => a.id !== id)
+          : [
+              {
+                id,
+                uid: guest.id,
+                kind,
+                body: "",
+                media: "",
+                options: [],
+                target: "",
+                time: Date.now(),
+                ...b,
+              } as Item,
+              ...local,
+            ];
+        localStorage.visitor = JSON.stringify(next);
+        store(next);
+        return true;
+      }
+      open("auth");
+      return false;
+    }
     try {
       const res = await fetch("/api/social", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...b, kind }),
       });
-      const data = await res.json();
-      if (!res.ok) throw Error(data.error);
-      if (payload.action === "logout" || payload.action === "erase") {
-        location.href = "/";
+      const r = await res.json();
+      if (!res.ok) {
+        if (r.error === "login") {
+          open("auth");
+          return false;
+        }
+        toast(
+          r.error === "wrong"
+            ? t(
+                "بيانات الدخول غير صحيحة",
+                "Incorrect credentials",
+                "Identifiants incorrects",
+              )
+            : r.error === "exists"
+              ? t(
+                  "البريد مستخدم بالفعل",
+                  "Email already in use",
+                  "Adresse déjà utilisée",
+                )
+              : t(
+                  "تحقق من البيانات",
+                  "Check the fields",
+                  "Vérifiez les champs",
+                ),
+        );
         return false;
       }
-      if (request === seq.current) set(data);
-      return true;
-    } catch (e) {
-      if (!quiet) toast(e instanceof Error ? e.message : "تعذر الاتصال");
-      return false;
-    } finally {
-      if (!quiet) B(false);
-    }
-  }
-  useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
-    D(localStorage.theme === "dark");
-    R(Number(localStorage.read || 0));
-    api().then(() => {
-      const id = new URLSearchParams(location.search).get("post");
-      if (id) go("المنشور", id);
-    });
-  }, []);
-  useEffect(() => {
-    const id = setInterval(() => {
-      if (!busy && document.visibilityState === "visible") api({}, true);
-    }, 12000);
-    return () => clearInterval(id);
-  }, [busy]);
-  useEffect(() => {
-    if (view !== "ريلز") return;
-    const observer = new IntersectionObserver(
-      (items) =>
-        items.forEach((entry) => {
-          const el = entry.target as HTMLVideoElement;
-          if (entry.isIntersecting) {
-            el.muted = true;
-            el.play().catch(() => {});
-          } else el.pause();
-        }),
-      { threshold: 0.55 },
-    );
-    document
-      .querySelectorAll(".reels .clip")
-      .forEach((v) => observer.observe(v));
-    return () => observer.disconnect();
-  }, [view, store.entries.length]);
-  function theme() {
-    D(!dark);
-    localStorage.theme = dark ? "light" : "day";
-  }
-  const person = (id: string) =>
-    users.find((p) => p.id === id) || { ...initial, id };
-  const list = (kind: string, target?: string) =>
-    entries.filter(
-      (r) => r.kind === kind && (target === undefined || r.target === target),
-    );
-  const mine = (kind: string, target?: string) =>
-    list(kind, target).filter((e) => e.uid === me.id);
-  const has = (kind: string, target: string) => !!mine(kind, target).length;
-  function add(kind: string, target = "", text = "", extra: Payload = {}) {
-    return api({ action: "add", kind, target, text, ...extra });
-  }
-  function toggle(kind: string, target: string) {
-    return add(kind, target, "", { remove: has(kind, target) });
-  }
-  function open(name = "", id = "") {
-    M(name);
-    S(id);
-  }
-  function go(page = "الرئيسية", id = "") {
-    V(page);
-    F(id);
-    M("");
-    T(0);
-    C("");
-    if (page !== "البحث") Q("");
-    window.scrollTo(0, 0);
-    if (page === "الإشعارات") {
-      localStorage.read = Date.now();
-      R(Date.now());
-    }
-    if (location.search) history.replaceState(null, "", "/");
-  }
-  function search(q: string) {
-    Q(q);
-    go("البحث");
-  }
-  const profile = (id: string) => go("الملف الشخصي", id);
-  const groups = list("group"),
-    joined = groups.filter(
-      (g) =>
-        g.uid === me.id ||
-        has("join", g.id) ||
-        (g.id.length === 2 &&
-          Number(g.id[1]) < 3 &&
-          !has("join", "left" + g.id)),
-    );
-  const active = person(focus || me.id),
-    group = groups.find((g) => g.id === focus);
-  const stories = list("story").filter((e) => !has("block", e.uid));
-  const notifications = entries.filter(
-    (e) =>
-      e.uid !== me.id &&
-      !has("block", e.uid) &&
-      ((e.target === me.id && e.kind === "follow") ||
-        (["comment", "like", "repost"].includes(e.kind) &&
-          entries.some((x) => x.uid === me.id && x.id === e.target))),
-  );
-  const messages = list("message").filter(
-    (e) => e.uid === me.id || e.target === me.id,
-  );
-  const score = (p: Entry) => (me.weights[p.topic || 0] - 50) * 240000;
-  const posts = list("post").filter(
-    (e) => !has("hide", e.id) && !has("block", e.uid),
-  );
-  const match = (s: string) =>
-    s.toLowerCase().includes(query.toLowerCase().trim());
-  const show = posts
-    .filter((p) => {
-      switch (view) {
-        case "المحفوظات":
-          return has("save", p.id);
-        case "المنشور":
-          return p.id === focus;
-        case "الملف الشخصي":
-          return (
-            p.uid === active.id ||
-            list("repost", p.id).some((e) => e.uid === active.id)
-          );
-        case "البحث":
-          return match(
-            p.text + " " + person(p.uid).name + " " + topics[p.topic || 0],
-          );
-        case "مجتمع":
-          return p.group === focus;
-        case "ريلز":
-          return p.video;
-        case "الرئيسية":
-          return (
-            tab !== 1 ||
-            has("follow", p.uid) ||
-            (["14", "44"].includes(p.uid) && !has("follow", "off" + p.uid))
-          );
-        default:
-          return true;
+      if (["logout", "erase"].includes(kind)) {
+        put(initial);
+        go("home");
       }
-    })
+      await refresh();
+      const meta = r as { verify?: string; twoFactor?: string | boolean };
+      if (meta?.verify) setCode(meta.verify);
+      else if (meta?.twoFactor && typeof meta.twoFactor === "string")
+        setCode(meta.twoFactor);
+      else if (meta?.twoFactor === true) setCode("");
+      if (meta?.verify || meta?.twoFactor) {
+        keepModal.current = true;
+        open("verify");
+      }
+      if (kind === "register")
+        toast(
+          t(
+            "تم إنشاء حسابك، مرحبًا بك في Orvyn",
+            "Account created, welcome to Orvyn",
+            "Compte créé, bienvenue sur Orvyn",
+          ),
+        );
+      else if (kind === "login")
+        toast(t("أهلًا بعودتك", "Welcome back", "Bon retour"));
+      if (["post", "story", "reel"].includes(kind)) {
+        toast(t("تم النشر", "Published", "Publié"));
+        if (kind === "reel") go("reels");
+        else if (!(page === "group" && kind === "post")) go("home");
+      }
+      return true;
+    } catch {
+      toast(t("تعذر الاتصال", "Connection failed", "Connexion impossible"));
+      return false;
+    }
+  };
+  const own = (k: string, s: string) =>
+      list.some((a) => a.kind === k && a.uid === me.id && a.target === s),
+    follow = (s: string) => own("follow", s),
+    joined = (s: string) => own("join", s);
+  const names = Array.from(
+    new Set([
+      ...list.filter((a) => a.kind === "group").map((a) => a.body),
+      ...groups,
+    ]),
+  );
+  const allStories = [...list.filter((a) => a.kind === "story"), ...stories],
+    allPosts = [
+      ...list.filter((a) => ["post", "reel"].includes(a.kind)),
+      ...demo,
+    ];
+  const alerts = list.filter(
+    (a) =>
+      a.uid !== me.id &&
+      ((["dm", "follow"].includes(a.kind) && a.target === me.id) ||
+        (["like", "comment", "vote"].includes(a.kind) &&
+          allPosts.some((p) => p.uid === me.id && p.id === a.target))),
+  );
+  const incoming = list.find(
+    (a) =>
+      a.kind === "signal" &&
+      a.target === me.id &&
+      a.body.startsWith('{"offer"') &&
+      !hidden.includes(a.id) &&
+      Date.now() - a.time < 35000 &&
+      !list.some(
+        (b) => b.kind === "signal" && b.time > a.time && b.body.includes(a.id),
+      ),
+  );
+  const weights = anon ? prefs : data.prefs;
+  const score = (p: Item) => {
+    const i = demo.indexOf(p);
+    return (
+      (i === -1 ? 100 + (p.time - Date.now()) / 3600000 : 10 - i) +
+      (follow(p.uid) ? weights[0] : 0) +
+      (joined(p.target) ? weights[1] : 0) +
+      (weights[2] - 50) * ([1, 3, 5].includes(i) ? 1 : -1)
+    );
+  };
+  const match = (v: string) => v.toLowerCase().includes(target.toLowerCase());
+  const posts = allPosts
+    .filter((p) =>
+      page === "single"
+        ? p.id === target
+        : page === "search"
+          ? match(p.body + " " + person(p.uid).name + " " + p.target)
+          : page === "group"
+            ? p.target === target
+            : page === "profile"
+              ? p.uid === target
+              : page === "saved"
+                ? own("save", p.id)
+                : page === "reels"
+                  ? p.kind === "reel"
+                  : page === "explore"
+                    ? true
+                    : page === "home" &&
+                      p.kind === "post" &&
+                      (tab !== 1 || follow(p.uid)),
+    )
     .sort((a, b) =>
-      view === "استكشاف"
-        ? (b.likes || 0) +
-          list("like", b.id).length -
-          ((a.likes || 0) + list("like", a.id).length)
-        : b.time -
-          a.time +
-          (tab === 0 && view === "الرئيسية" ? score(b) - score(a) : 0),
+      page === "home" && tab === 0
+        ? score(b) - score(a)
+        : page === "explore"
+          ? score(b) - score(a)
+          : b.time - a.time,
     );
-  const follows = (id: string) =>
-    ["14", "44"].includes(id) ? !has("follow", "off" + id) : has("follow", id);
-  function follow(id: string) {
-    return toggle("follow", ["14", "44"].includes(id) ? "off" + id : id);
-  }
-  const suggested = recommendPeople(me, users, new Set(users.filter((p) => follows(p.id)).map((p) => p.id))).map((r) => r.user).filter(
-    (p) => p.id !== me.id && !follows(p.id) && !has("block", p.id),
-  );
-  function followBtn(id: string) {
-    return (
-      <button
-        className={"follow " + (follows(id) ? "on" : "")}
-        onClick={() => follow(id)}
-      >
-        {follows(id) ? <Check /> : <Plus />}
-        {follows(id) ? "أتابعه" : "متابعة"}
-      </button>
-    );
-  }
-  function userRow(p: Person, dm = false) {
-    return (
-      <div className="row person" key={p.id}>
-        <button
-          className="row grow"
-          onClick={() => (dm ? open("محادثة", p.id) : profile(p.id))}
-        >
-          <Avatar p={p} />
-          <span>
-            <Name p={p} />
-            <small dir="ltr">@{p.handle}</small>
-          </span>
-        </button>
-        {p.id !== me.id && (dm ? <Mail /> : followBtn(p.id))}
-      </div>
-    );
-  }
-  function trendList(limit = 4) {
-    return trends.slice(0, limit).map((t, i) => (
-      <button key={t} className="trend row" onClick={() => search("#" + t)}>
-        <span className="grow">
-          #{t}
-          <small>
-            {
-              [
-                "12.5 ألف",
-                "8.3 ألف",
-                "6.1 ألف",
-                "4.7 ألف",
-                "3.6 ألف",
-                "2.1 ألف",
-                "1.4 ألف",
-              ][i]
-            }{" "}
-            منشور
-          </small>
-        </span>
-        <TrendingUp size={18} />
-      </button>
-    ));
-  }
-  const navigation = (
-    <>
-      <div className="card nav">
-        {nav.map(([n, I]) => (
-          <button
-            key={n}
-            className={view === n ? "active" : ""}
-            onClick={() => (n === "البوصلة" ? open(n) : go(n))}
-          >
-            <I
-              size={22}
-              fill={n === "الرئيسية" && view === n ? "currentColor" : "none"}
-            />
-            {n}
-          </button>
-        ))}
-        <button className="primary new" onClick={() => open("منشور جديد")}>
-          <Feather size={20} />
-          إنشاء منشور
-        </button>
-      </div>
-      <div className="card mygroups">
-        <div className="heading">
-          <h3>مجتمعاتي</h3>
-          <button onClick={() => go("المجتمعات")}>عرض الكل</button>
+  const nav = [
+    ["home", t("الرئيسية", "Home", "Accueil"), House],
+    ["explore", t("استكشاف", "Explore", "Explorer"), Compass],
+    ["reels", t("ريلز", "Reels", "Reels"), Clapperboard],
+    ["live", t("بث مباشر", "Live", "En direct"), Radio],
+    ["groups", t("المجتمعات", "Communities", "Communautés"), UsersRound],
+    ["saved", t("المحفوظات", "Saved", "Enregistrés"), Bookmark],
+    ["profile", t("الملف الشخصي", "Profile", "Profil"), UserRound],
+    ["settings", t("الإعدادات", "Settings", "Paramètres"), Settings],
+  ] as const;
+  const home = page === "home",
+    next = lang ? <ChevronRight /> : <ChevronLeft />,
+    back = lang ? <ArrowLeft /> : <ArrowRight />,
+    auth = ["login", "register"].includes(page),
+    changeTheme = () => {
+      localStorage.dark = dark ? "0" : "1";
+      theme(!dark);
+    };
+  const add = t("إنشاء منشور", "Create post", "Créer un post"),
+    filter = t("ضبط البوصلة", "Tune compass", "Réglages"),
+    see = t("عرض الكل", "View all", "Voir tout"),
+    suggest = t("مقترحات للمتابعة", "Who to follow", "Suggestions"),
+    friend = person(target),
+    topics = ["تصوير", "سفر", "طبيعة", "تصميم", "تقنية"];
+  const suggestions = [
+    ...data.users,
+    ...[1, 2, 3, 4, 5, 6, 7, 0, 8].map((i) => samples[i]),
+  ].filter((u) => u.id !== me.id);
+  const row = (u: Person) => (
+    <div className="between userrow" key={u.id}>
+      <button className="row" onClick={() => go("profile", u.id)}>
+        <Avatar user={u} />
+        <div>
+          <UserName user={u} />
+          <small dir="ltr">@{u.id.slice(0, 12)}</small>
         </div>
-        {joined.slice(0, 4).map((g) => (
-          <button className="row" key={g.id} onClick={() => go("مجتمع", g.id)}>
-            <img src={g.media || "/city.jpg"} alt="" />
-            {g.text}
-          </button>
-        ))}
-        {!joined.length && <small>انضم إلى مجتمع من اهتماماتك</small>}
-      </div>
-    </>
-  );
-  const compass = (
-    <div className="card compass">
-      <img src="/compass.jpg" alt="" />
-      <div>
-        <h3>بوصلتي</h3>
-        <small>وضع التصفح</small>
-        <button className="mode row" onClick={() => open("البوصلة")}>
-          {me.mode}
-          <ChevronDown size={16} />
-        </button>
-      </div>
-      <button className="adjust" onClick={() => open("البوصلة")}>
-        <SlidersHorizontal size={17} />
-        ضبط البوصلة
       </button>
+      {u.id !== me.id && (
+        <button
+          className={"follow " + (follow(u.id) ? "following" : "")}
+          onClick={() => act("follow", { target: u.id })}
+        >
+          {follow(u.id)
+            ? t("أتابعه", "Following", "Abonné")
+            : t("متابعة", "Follow", "Suivre")}
+        </button>
+      )}
     </div>
   );
-  const home = view === "الرئيسية";
-  function composer() {
-    return (
-      <section className="composer card">
-        <div className="row">
-          <button onClick={() => profile(me.id)}>
-            <Avatar p={me} size={46} />
+  const grp = (n: string) => (
+    <button className="row group" key={n} onClick={() => go("group", n)}>
+      <img src={groupImg[groups.indexOf(n)] || "/s10.jpg"} alt="" />
+      {n}
+    </button>
+  );
+  const right = (
+    <>
+      <section className="box nav">
+        {nav.map(([k, label, Icon]) => (
+          <button
+            key={k}
+            className={(page === k ? "active " : "") + "row"}
+            onClick={() =>
+              k === "settings"
+                ? open(k)
+                : k === "profile" && anon
+                  ? open("auth")
+                  : go(k, k === "profile" ? me.id : "")
+            }
+          >
+            <Icon />
+            {label}
+            {k === "live" && <i className="redDot" />}
           </button>
-          <button className="prompt grow" onClick={() => open("منشور جديد")}>
-            ما الذي يدور في بالك، {me.name.split(" ")[0]}؟
+        ))}
+        <button className="primary" onClick={() => open("post")}>
+          <Plus />
+          {add}
+        </button>
+      </section>
+      <section className="box side groups">
+        <div className="between">
+          <h3>{t("مجتمعاتي", "My communities", "Mes communautés")}</h3>
+          <button className="link" onClick={() => go("groups")}>
+            {see}
           </button>
         </div>
-        <div className="tools row">
-          <button onClick={() => open("منشور جديد", "media")}>
-            <Photo color="#14b486" />
-            صورة / فيديو
-          </button>
-          <button onClick={() => open("منشور جديد", "poll")}>
-            <ChartNoAxesColumn color="#8255ee" />
-            استطلاع
-          </button>
-          <button onClick={() => open("منشور جديد", "emoji")}>
-            <Smile color="#f2a31e" />
-            شعور
-          </button>
-          <button className="primary" onClick={() => open("منشور جديد")}>
-            نشر
-            <Send size={16} />
+        {names
+          .filter(
+            (n) =>
+              joined(n) ||
+              (!list.some((a) => a.uid === me.id && a.kind === "join") &&
+                groups.includes(n)),
+          )
+          .slice(0, 4)
+          .map(grp)}
+      </section>
+    </>
+  );
+  const left = (
+    <>
+      <section className="compass box">
+        <img src="/needle.jpg" alt="" />
+        <div>
+          <h3>{t("بوصلة المحتوى", "Feed compass", "Ma boussole")}</h3>
+          <p>
+            {t(
+              "تحكّم بما يظهر في خلاصتك",
+              "Shape your feed",
+              "Personnalisez votre fil",
+            )}
+          </p>
+          <button onClick={() => open("compass")}>
+            <SlidersHorizontal size={16} />
+            {filter}
           </button>
         </div>
       </section>
-    );
-  }
-  function post(p: Entry) {
-    const u = person(p.uid),
-      replies = list("comment", p.id),
-      expanded = comments === p.id || view === "المنشور",
-      votes = list("vote", p.id);
-    return (
-      <article className="card post" key={p.id}>
-        <div className="row posthead">
-          <button onClick={() => profile(u.id)}>
-            <Avatar p={u} size={46} />
-          </button>
-          <div className="grow">
-            <button onClick={() => profile(u.id)}>
-              <Name p={u} />
-            </button>
-            <small className="row" suppressHydrationWarning>
-              {store === start ? "منذ 12 دقيقة" : ago(p.time)} <i />{" "}
-              <Globe2 size={14} />
-            </small>
-          </div>
-          <button
-            aria-label="خيارات المنشور"
-            onClick={() => open("خيارات المنشور", p.id)}
-          >
-            <Ellipsis />
+      <section className="box side">
+        <div className="between">
+          <h3>{suggest}</h3>
+          <button className="link" onClick={() => go("people")}>
+            {see}
           </button>
         </div>
-        {p.text && (
-          <div className="text" dir="auto">
-            {p.text.split(/(#[\p{L}\p{N}_]+)/gu).map((s, i) =>
-              s.startsWith("#") ? (
-                <button key={i} onClick={() => search(s)}>
-                  {s}
-                </button>
-              ) : (
-                s
-              ),
-            )}
-          </div>
-        )}
-        {p.media &&
-          (p.video ? (
-            <Media item={p} />
-          ) : (
-            <button className="photo" onClick={() => open("صورة", p.id)}>
-              <Media item={p} />
-            </button>
-          ))}
-        {p.poll?.map((x, i) => (
+        {suggestions.slice(0, 4).map(row)}
+      </section>
+      <section className="box side trends">
+        <div className="between">
+          <h3 className="row">
+            <TrendingUp size={21} className="link" />
+            {t("الرائج الآن", "Trending now", "Tendances")}
+          </h3>
+          <button className="link" onClick={() => go("explore")}>
+            {see}
+          </button>
+        </div>
+        {topics.map((n, i) => (
           <button
-            key={i}
-            className={
-              "vote " +
-              (mine("vote", p.id)[0]?.text === String(i) ? "chosen" : "")
-            }
-            onClick={() => add("vote", p.id, String(i))}
+            key={n}
+            className="between trend"
+            onClick={() => go("search", "#" + n)}
           >
-            {x}
-            <span>{votes.filter((v) => v.text === String(i)).length} صوت</span>
+            <span>
+              #{n}
+              <small>
+                {[12.5, 8.2, 6.4, 4.8, 3.2][i]}{" "}
+                {t("ألف منشور", "K posts", "k posts")}
+              </small>
+            </span>
+            <svg viewBox="0 0 68 26">
+              <polyline
+                fill="none"
+                stroke={["#8657ff", "#10bf96", "#fa9163"][i % 3]}
+                strokeWidth="2"
+                points={
+                  i % 2
+                    ? "1,18 10,13 20,20 32,7 40,14 54,5 60,9 67,3"
+                    : "1,22 10,16 17,19 31,10 38,13 50,3 58,10 67,4"
+                }
+              />
+            </svg>
           </button>
         ))}
-        <div className="actions row">
-          <button
-            aria-label="إعجاب"
-            className={has("like", p.id) ? "liked" : ""}
-            onClick={() => toggle("like", p.id)}
-          >
-            <Heart fill={has("like", p.id) ? "currentColor" : "none"} />
-            {(p.likes || 0) + list("like", p.id).length}
-          </button>
-          <button
-            aria-label="التعليقات"
-            onClick={() =>
-              view === "المنشور"
-                ? document.getElementById("reply" + p.id)?.focus()
-                : C(expanded ? "" : p.id)
-            }
-          >
-            <MessageCircle />
-            {replies.length}
-          </button>
-          <button
-            aria-label="إعادة نشر"
-            className={has("repost", p.id) ? "purple" : ""}
-            onClick={() => {
-              toggle("repost", p.id);
-              toast(
-                has("repost", p.id)
-                  ? "أُلغيت إعادة النشر"
-                  : "تمت إعادة النشر في ملفك",
-              );
-            }}
-          >
-            <Repeat2 />
-            {(p.shares || 0) + list("repost", p.id).length}
-          </button>
-          <button aria-label="مشاركة" onClick={() => open("مشاركة", p.id)}>
-            <Share2 />
-          </button>
-          <button
-            aria-label="حفظ"
-            className={has("save", p.id) ? "purple" : ""}
-            onClick={() => toggle("save", p.id)}
-          >
-            <Bookmark fill={has("save", p.id) ? "currentColor" : "none"} />
-          </button>
-        </div>
-        {expanded && (
-          <div className="replies">
-            {replies.map((r) => (
-              <div className="row" key={r.id}>
-                <Avatar p={person(r.uid)} size={32} />
-                <span className="grow">
-                  <Name p={person(r.uid)} />
-                  {r.text}
-                </span>
-                {r.uid === me.id && (
-                  <button
-                    onClick={() => api({ action: "delete", target: r.id })}
-                  >
-                    <Trash2 size={17} />
-                  </button>
-                )}
-              </div>
-            ))}
-            <form
-              className="row"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const el = e.currentTarget;
-                if (await add("comment", p.id, el.reply.value)) el.reset();
-              }}
-            >
-              <input
-                id={"reply" + p.id}
-                name="reply"
-                placeholder="اكتب تعليقًا..."
-                required
-              />
-              <button aria-label="إرسال" className="purple">
-                <Send />
-              </button>
-            </form>
-          </div>
+      </section>
+    </>
+  );
+  const searchBox = (
+    <form
+      className="search row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (query.trim()) go("search", query.trim());
+      }}
+    >
+      <Search size={21} />
+      <input
+        value={query}
+        onChange={(e) => search(e.target.value)}
+        placeholder={t(
+          "ابحث في Orvyn...",
+          "Search Orvyn...",
+          "Rechercher sur Orvyn...",
         )}
-      </article>
-    );
-  }
-  return (
-    <div className={"app " + (dark ? "dark" : "")}>
-      <header>
-        <div className="wrap bar">
-          <div className="brandarea">
-            <button className="mobile" onClick={() => open("القائمة")}>
-              <Menu />
-            </button>
-            <button className="brand" dir="ltr" onClick={() => go()}>
-              <svg viewBox="0 0 48 48" width="43">
-                <defs>
-                  <linearGradient id="logo" x2="1" y2="1">
-                    <stop stopColor="#925bff" />
-                    <stop offset="1" stopColor="#5138eb" />
-                  </linearGradient>
-                </defs>
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="17"
-                  stroke="url(#logo)"
-                  strokeWidth="8"
-                  fill="none"
-                />
-                <path
-                  d="M9 38Q-7 44 23 23T40 12Q49 6 47 14Q43 25 9 38"
-                  fill="url(#logo)"
-                  stroke="white"
-                  strokeWidth="1.6"
-                />
-              </svg>
-              Orvyn
-            </button>
-          </div>
-          <form
-            className="search row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              search(query);
-            }}
-          >
-            <Search size={21} />
-            <input
-              placeholder="ابحث في Orvyn..."
-              value={query}
-              onChange={(e) => Q(e.target.value)}
-            />
-            {query && (
-              <button type="button" onClick={() => go()}>
-                <X size={17} />
-              </button>
-            )}
-          </form>
-          <div className="barbuttons row">
-            <button
-              aria-label="الحساب"
-              className="account"
-              onClick={() => open("الحساب")}
-            >
-              <ChevronDown size={16} />
-              <Avatar p={me} size={40} />
-            </button>
-            <span />
-            <button aria-label="الإشعارات" onClick={() => go("الإشعارات")}>
-              <Bell />
-              {(notifications.some((e) => e.time > read) || !read) && <i />}
-            </button>
-            <button aria-label="الرسائل" onClick={() => go("الرسائل")}>
-              <Mail />
-              {messages.some((m) => m.uid !== me.id && !has("read", m.id)) && (
-                <i />
-              )}
-            </button>
-            <button aria-label="المظهر" onClick={theme}>
-              {dark ? <Sun /> : <Moon />}
-            </button>
-            <button className="mobile" onClick={() => search("")}>
-              <Search />
-            </button>
-          </div>
-        </div>
-      </header>
-      <main className="wrap">
-        <aside className="right">{navigation}</aside>
-        <div className={view === "ريلز" ? "feed reels" : "feed"}>
-          {home ? (
-            <>
-              <section className="stories card">
-                <div ref={tray} className="tray">
-                  <button onClick={() => open("إضافة قصة")}>
-                    <span className="own">
-                      <Avatar p={me} size={64} />
-                      <b>
-                        <Plus size={16} />
-                      </b>
-                    </span>
-                    قصتك
-                  </button>
-                  {stories.map((e) => (
-                    <button key={e.id} onClick={() => open("قصة", e.id)}>
-                      <span className="storyring">
-                        <Avatar p={person(e.uid)} size={62} />
-                      </span>
-                      {person(e.uid).name.split(" ")[0]}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  className="slide"
-                  aria-label="المزيد من القصص"
-                  onClick={() => {
-                    const t = tray.current!;
-                    t.scrollBy({
-                      left:
-                        Math.abs(t.scrollLeft) + t.clientWidth >=
-                        t.scrollWidth - 4
-                          ? 900
-                          : -280,
-                      behavior: "smooth",
-                    });
-                  }}
-                >
-                  <ChevronLeft size={18} />
-                </button>
-              </section>
-              {composer()}
-              <div className="tabs">
-                {tabs.map(([n, I], i) => (
-                  <button
-                    key={n}
-                    onClick={() => T(i)}
-                    className={tab === i ? "selected" : ""}
-                  >
-                    <I size={19} />
-                    {n}
-                  </button>
-                ))}
-                <button
-                  aria-label="تخصيص الخلاصة"
-                  onClick={() => open("البوصلة")}
-                >
-                  <SlidersHorizontal size={19} />
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="card title">
-              <button onClick={() => go()}>
-                <ArrowRight />
-              </button>
-              <h2>{view === "مجتمع" ? group?.text : view}</h2>
-              {view === "ريلز" && (
-                <button
-                  className="primary"
-                  onClick={() => open("منشور جديد", "reel")}
-                >
-                  إضافة فيديو
-                </button>
-              )}
-            </div>
-          )}
-          <Rooms {...{ me, person, open, view, modal, selected }} />
-          {view === "البحث" && (
-            <div className="card padded">
-              <input
-                placeholder="ابحث عن أشخاص أو منشورات"
-                value={query}
-                onChange={(e) => Q(e.target.value)}
-              />
-              {users
-                .filter((p) => match(p.name + " " + p.handle))
-                .slice(0, 5)
-                .map((p) => userRow(p))}
-              {groups
-                .filter((g) => match(g.text))
-                .map((g) => (
-                  <button
-                    className="line"
-                    key={g.id}
-                    onClick={() => go("مجتمع", g.id)}
-                  >
-                    <UsersRound />
-                    {g.text}
-                  </button>
-                ))}
-            </div>
-          )}
-          {view === "استكشاف" && (
-            <div className="card padded">
-              <button
-                className="line purple"
-                onClick={() => open("أشخاص بالقرب منك")}
-              >
-                <MapPin />
-                أشخاص بالقرب منك
-              </button>
-              <h3>الرائج الآن</h3>
-              {trendList(7)}
-              <button
-                className="line purple"
-                onClick={() => open("اقتراحات المتابعة")}
-              >
-                اكتشف حسابات جديدة
-                <ChevronLeft />
-              </button>
-            </div>
-          )}
-          {view === "مجتمع" && group && (
-            <>
-              <div className="card padded row">
-                <img
-                  className="thumb"
-                  src={group.media || "/city.jpg"}
-                  alt=""
-                />
-                <b className="grow">
-                  {list("join", focus).length +
-                    (focus.length === 2
-                      ? 1260 - list("join", "left" + focus).length
-                      : 1)}{" "}
-                  عضو
-                </b>
-                {group.uid !== me.id && (
-                  <button
-                    className="primary"
-                    onClick={() =>
-                      toggle(
-                        "join",
-                        focus.length === 2 && Number(focus[1]) < 3
-                          ? "left" + focus
-                          : focus,
-                      )
-                    }
-                  >
-                    {joined.includes(group) ? "مغادرة" : "انضمام"}
-                  </button>
-                )}
-              </div>
-              {joined.includes(group) && composer()}
-            </>
-          )}
-          {view === "الملف الشخصي" && (
-            <div className="card padded bio">
-              <Avatar p={active} size={88} />
-              <Name p={active} />
-              <small dir="ltr">@{active.handle}</small>
-              <p>{active.bio}</p>
-              {active.city && <span>{active.city}</span>}
-              <div className="row">
-                {active.id === me.id ? (
-                  <>
-                    <button
-                      className="primary"
-                      onClick={() => open("تعديل الملف الشخصي")}
-                    >
-                      تعديل الملف
-                    </button>
-                    <button onClick={() => open("أتابعهم")}>أتابعهم</button>
-                  </>
-                ) : (
-                  <>
-                    {followBtn(active.id)}
-                    <button
-                      className="line"
-                      onClick={() => open("محادثة", active.id)}
-                    >
-                      <Mail />
-                      رسالة
-                    </button>
-                    <button onClick={() => toggle("block", active.id)}>
-                      {has("block", active.id) ? "إلغاء الحظر" : "حظر"}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-          {view === "بث مباشر" ? null : [
-              "المجتمعات",
-              "الرسائل",
-              "الإشعارات",
-              "الإعدادات",
-            ].includes(view) ? (
-            <div className="card padded">
-              {view === "المجتمعات" && (
-                <>
-                  <button
-                    className="primary"
-                    onClick={() => open("إنشاء مجتمع")}
-                  >
-                    <Plus />
-                    إنشاء مجتمع
-                  </button>
-                  {groups.map((g) => (
-                    <button
-                      key={g.id}
-                      className="line"
-                      onClick={() => go("مجتمع", g.id)}
-                    >
-                      <img
-                        className="thumb"
-                        src={g.media || "/city.jpg"}
-                        alt=""
-                      />
-                      <b className="grow">{g.text}</b>
-                      {joined.includes(g) ? "عضو" : "استكشف"}
-                      <ChevronLeft />
-                    </button>
-                  ))}
-                </>
-              )}
-              {view === "الرسائل" && (
-                <>
-                  <button
-                    className="primary"
-                    onClick={() => open("رسالة جديدة")}
-                  >
-                    <PenLine />
-                    رسالة جديدة
-                  </button>
-                  {Array.from(
-                    new Set(
-                      messages.map((m) => (m.uid === me.id ? m.target : m.uid)),
-                    ),
-                  ).map((id) => (
-                    <button
-                      className="line"
-                      key={id}
-                      onClick={() => open("محادثة", id)}
-                    >
-                      <Avatar p={person(id)} />
-                      <span>
-                        <Name p={person(id)} />
-                        <small>
-                          {
-                            messages.find(
-                              (m) => m.uid === id || m.target === id,
-                            )?.text
-                          }
-                        </small>
-                      </span>
-                    </button>
-                  ))}
-                  {!messages.length && (
-                    <p>لا توجد رسائل بعد. ابدأ محادثة جديدة.</p>
-                  )}
-                </>
-              )}
-              {view === "الإشعارات" && (
-                <>
-                  {notifications.map((e) => (
-                    <button
-                      className="line"
-                      key={e.id}
-                      onClick={() =>
-                        e.kind === "follow"
-                          ? profile(e.uid)
-                          : go("المنشور", e.target)
-                      }
-                    >
-                      <Avatar p={person(e.uid)} />
-                      {person(e.uid).name}{" "}
-                      {e.kind === "follow"
-                        ? "بدأ بمتابعتك"
-                        : e.kind === "like"
-                          ? "أعجب بمنشورك"
-                          : e.kind === "comment"
-                            ? "علّق على منشورك"
-                            : "أعاد نشر منشورك"}
-                    </button>
-                  ))}
-                  <button className="line" onClick={() => open("البوصلة")}>
-                    <Sparkles />
-                    مرحبًا بك في Orvyn! اضبط بوصلتك لتخصيص صفحتك.
-                  </button>
-                </>
-              )}
-              {view === "الإعدادات" && (
-                <>
-                  <button className="line" onClick={() => open("الحساب")}>
-                    <UserRound />
-                    إدارة الحساب
-                  </button>
-                  <button
-                    className="line"
-                    onClick={() => open("لوحة الإحصاءات")}
-                  >
-                    <ChartNoAxesColumn />
-                    لوحة الإحصاءات
-                  </button>
-                  <button
-                    className="line"
-                    onClick={() => open("تعديل الملف الشخصي")}
-                  >
-                    <PenLine />
-                    الملف الشخصي والخصوصية
-                  </button>
-                  <button className="line" onClick={theme}>
-                    {dark ? <Sun /> : <Moon />}تفعيل المظهر{" "}
-                    {dark ? "الفاتح" : "الداكن"}
-                  </button>
-                  <button className="line" onClick={() => open("البوصلة")}>
-                    <Compass />
-                    تفضيلات الخلاصة
-                  </button>
-                  <button
-                    className="line liked"
-                    onClick={() => open("حذف الحساب")}
-                  >
-                    <Trash2 />
-                    حذف الحساب
-                  </button>
-                  {mine("block").map((r) => (
-                    <button
-                      className="line"
-                      key={r.id}
-                      onClick={() => toggle("block", r.target)}
-                    >
-                      إلغاء حظر {person(r.target).name}
-                    </button>
-                  ))}
-                  {mine("hide").map((r) => (
-                    <button
-                      className="line"
-                      key={r.id}
-                      onClick={() => toggle("hide", r.target)}
-                    >
-                      إظهار المنشور:{" "}
-                      {posts
-                        .concat(list("post"))
-                        .find((p) => p.id === r.target)
-                        ?.text.slice(0, 35)}
-                    </button>
-                  ))}
-                </>
-              )}
-            </div>
-          ) : (
-            <>
-              {show.map(post)}
-              {!show.length && (
-                <div className="card padded empty">
-                  {view === "ريلز"
-                    ? "أضف أول مقطع فيديو"
-                    : view === "المحفوظات"
-                      ? "احفظ منشورًا للعودة إليه هنا"
-                      : "لا توجد منشورات هنا بعد"}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-        <aside className="left">
-          {compass}
-          <section className="card side">
-            <div className="heading">
-              <h3>
-                <TrendingUp />
-                الرائج الآن
-              </h3>
-              <button onClick={() => go("استكشاف")}>عرض الكل</button>
-            </div>
-            {trendList()}
-          </section>
-          <section className="card side">
-            <div className="heading">
-              <h3>
-                <UserPlus />
-                اقتراحات متابعة
-              </h3>
-              <button onClick={() => open("اقتراحات المتابعة")}>
-                عرض الكل
-              </button>
-            </div>
-            {suggested.slice(0, 3).map((p) => userRow(p))}
-          </section>
-        </aside>
-      </main>
-      <nav className="bottom">
-        {[House, Compass, Plus, UsersRound, Menu].map((I, i) => (
-          <button
-            key={i}
-            aria-label={
-              ["الرئيسية", "استكشاف", "إنشاء", "المجتمعات", "القائمة"][i]
-            }
-            className={i === 2 ? "primary" : ""}
-            onClick={() =>
-              i === 2
-                ? open("منشور جديد")
-                : i === 4
-                  ? open("القائمة")
-                  : go(["الرئيسية", "استكشاف", "", "المجتمعات"][i])
-            }
-          >
-            <I />
-          </button>
-        ))}
-      </nav>
-      {modal && modal !== "اتصال" && (
-        <Dialogs
-          key={modal + selected}
-          {...{
-            store,
-            modal,
-            selected,
-            open,
-            go,
-            api,
-            add,
-            toggle,
-            has,
-            toast,
-            navigation,
-            stories,
-            userRow,
-            suggested,
-            follows,
-            messages,
-            person,
-            theme,
-            dark,
-            busy,
-            group: view === "مجتمع" ? focus : "",
-          }}
-        />
+      />
+      {query && (
+        <button type="button" onClick={() => search("")}>
+          <X size={17} />
+        </button>
       )}
-      {notice && <div className="toast">{notice}</div>}
+    </form>
+  );
+  return (
+    <div className={dark ? "app night" : "app"}>
+      {msg && <div className="toast">{msg}</div>}
+      {auth ? (
+        <Auth set={setLang} go={go} act={act} register={page === "register"} />
+      ) : page === "forgot" ? (
+        <Reset go={go} act={act} set={setLang} />
+      ) : (
+        <>
+          <header>
+            <div className="layout">
+              <div className="row">
+                <button className="mobile" onClick={() => open("nav")}>
+                  <Menu />
+                </button>
+                <button onClick={() => go("home")}>
+                  <Logo />
+                </button>
+              </div>
+              {searchBox}
+              <div className="account row">
+                <button
+                  aria-label="Search"
+                  className="mobile"
+                  onClick={() => open("search")}
+                >
+                  <Search />
+                </button>
+                {[
+                  [MessageCircle, "dm"],
+                  [Bell, "alerts"],
+                ].map(([Icon, k]) => {
+                  const I = Icon as typeof Bell;
+                  return (
+                    <button
+                      key={String(k)}
+                      aria-label={String(k)}
+                      className="round"
+                      onClick={() => open(String(k))}
+                    >
+                      <I />
+                      {alerts.some(
+                        (a) =>
+                          a.time > seen &&
+                          (k === "dm" ? a.kind === "dm" : a.kind !== "dm"),
+                      ) && <i />}
+                    </button>
+                  );
+                })}
+                <button
+                  className="round theme"
+                  aria-label="Theme"
+                  onClick={changeTheme}
+                >
+                  {dark ? <Sun /> : <Moon />}
+                </button>
+                <span className="vline" />
+                {anon && (
+                  <>
+                    <button
+                      className="ghostBtn deskOnly"
+                      onClick={() => go("login")}
+                    >
+                      {t("دخول", "Log in", "Connexion")}
+                    </button>
+                    <button
+                      className="primary xs deskOnly"
+                      onClick={() => go("register")}
+                    >
+                      {t("إنشاء حساب", "Sign up", "Inscription")}
+                    </button>
+                    <button
+                      className="primary xs mobOnly"
+                      onClick={() => go("login")}
+                    >
+                      {t("دخول", "Log in", "Connexion")}
+                    </button>
+                  </>
+                )}
+                <button
+                  className={"row accountBtn" + (anon ? " guestBtn" : "")}
+                  onClick={() => menu(drop ? "" : "profile")}
+                  aria-label={t("القائمة", "Menu", "Menu")}
+                >
+                  {anon ? (
+                    <span className="guestIcon">
+                      <UserRound />
+                    </span>
+                  ) : (
+                    <Avatar user={me} />
+                  )}
+                  <ChevronDown size={16} />
+                </button>
+              </div>
+            </div>
+          </header>
+          {drop && (
+            <div className="dismiss" onClick={() => menu("")}>
+              <div className="layout">
+                <div
+                  className="box dropdown stack"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {anon ? (
+                    <>
+                      <button className="primary" onClick={() => go("login")}>
+                        {t("تسجيل الدخول", "Log in", "Connexion")}
+                      </button>
+                      <button onClick={() => go("register")}>
+                        {t("إنشاء حساب", "Sign up", "Inscription")}
+                      </button>
+                      <button onClick={() => open("settings")}>
+                        {t("الإعدادات", "Settings", "Paramètres")}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        className="row"
+                        onClick={() => go("profile", me.id)}
+                      >
+                        <Avatar user={me} />
+                        <span>{me.name}</span>
+                      </button>
+                      <button onClick={() => open("account")}>
+                        {t("تعديل الملف", "Edit profile", "Modifier le profil")}
+                      </button>
+                      <button onClick={() => open("dm")}>
+                        {t("الرسائل", "Messages", "Messages")}
+                      </button>
+                      <button onClick={() => go("saved")}>
+                        {t("المحفوظات", "Saved", "Enregistrés")}
+                      </button>
+                      <button onClick={() => go("groups")}>
+                        {t("المجتمعات", "Communities", "Communautés")}
+                      </button>
+                      <button onClick={() => open("settings")}>
+                        {t("الإعدادات", "Settings", "Paramètres")}
+                      </button>
+                      <button className="row" onClick={() => act("logout")}>
+                        <LogOut size={18} />
+                        {t("تسجيل الخروج", "Log out", "Déconnexion")}
+                      </button>
+                    </>
+                  )}
+                  <Lang set={setLang} />
+                  <button onClick={changeTheme}>
+                    {dark
+                      ? t("الوضع الفاتح", "Light mode", "Mode clair")
+                      : t("الوضع الداكن", "Dark mode", "Mode sombre")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <main className="layout">
+            <aside className="rail">{right}</aside>
+            <section className="feed">
+              {home ? (
+                <>
+                  <div className="storywrap">
+                    <div className="tray" ref={tray}>
+                      <button
+                        className="story newstory"
+                        onClick={() => open("story")}
+                      >
+                        <img src={me.avatar} alt="" />
+                        <span>
+                          <Plus size={23} />
+                        </span>
+                        <b>{t("قصتك", "Your story", "Votre story")}</b>
+                      </button>
+                      {allStories.map((s) => (
+                        <button
+                          className="story"
+                          key={s.id}
+                          onClick={() => open("watch", s.id)}
+                        >
+                          {s.media.endsWith("mp4") ? (
+                            <video muted src={s.media} />
+                          ) : (
+                            <img src={s.media} alt="" />
+                          )}
+                          <span>
+                            <Avatar user={person(s.uid)} />
+                          </span>
+                          <b>{person(s.uid).name.split(" ")[0]}</b>
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      aria-label="Next stories"
+                      className="scrollstories"
+                      onClick={() => {
+                        const a = tray.current!;
+                        a.scrollBy({
+                          left:
+                            Math.abs(a.scrollLeft) + a.clientWidth >=
+                            a.scrollWidth - 4
+                              ? (lang ? -1 : 1) * a.scrollWidth
+                              : (lang ? 1 : -1) * a.clientWidth * 0.72,
+                          behavior: "smooth",
+                        });
+                      }}
+                    >
+                      {next}
+                    </button>
+                  </div>
+                  <section className="box composer">
+                    <div className="row">
+                      <Avatar user={me} />
+                      <button className="prompt" onClick={() => open("post")}>
+                        {t(
+                          "ماذا يدور في بالك؟",
+                          "What’s on your mind?",
+                          "Exprimez-vous…",
+                        )}
+                      </button>
+                    </div>
+                    <div className="tools row">
+                      <button onClick={() => open("image")}>
+                        <Pic />
+                        {t("صورة", "Photo", "Photo")}
+                      </button>
+                      <button onClick={() => open("video")}>
+                        <Video />
+                        {t("فيديو", "Video", "Vidéo")}
+                      </button>
+                      <button onClick={() => open("poll")}>
+                        <ChartNoAxesColumn />
+                        {t("استطلاع", "Poll", "Sondage")}
+                      </button>
+                      <button className="primary" onClick={() => open("post")}>
+                        {t("نشر", "Post", "Publier")}
+                        <Send size={17} />
+                      </button>
+                    </div>
+                  </section>
+                  <div className="tabs row">
+                    {[
+                      t("لك", "For you", "Pour vous"),
+                      t("أتابعهم", "Following", "Abonnements"),
+                      t("الأحدث", "Latest", "Récent"),
+                    ].map((s, i) => (
+                      <button
+                        className={tab === i ? "selected" : ""}
+                        key={i}
+                        onClick={() => switchTab(i)}
+                      >
+                        {!i && <Sparkles size={18} fill="currentColor" />}
+                        {s}
+                      </button>
+                    ))}
+                    <button aria-label={filter} onClick={() => open("compass")}>
+                      <SlidersHorizontal size={21} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <section className="box stack section">
+                  <div className="between">
+                    <button className="row" onClick={() => go("home")}>
+                      {back}
+                      <h2>
+                        {page === "group"
+                          ? target
+                          : page === "people"
+                            ? suggest
+                            : page === "search"
+                              ? query
+                              : page === "single"
+                                ? t("المنشور", "Post", "Publication")
+                                : nav.find((a) => a[0] === page)?.[1]}
+                      </h2>
+                    </button>
+                    {page === "groups" && (
+                      <button className="primary" onClick={() => open("group")}>
+                        <Plus />
+                        {t("مجتمع", "Community", "Communauté")}
+                      </button>
+                    )}
+                    {page === "reels" && (
+                      <button className="primary" onClick={() => open("reel")}>
+                        <Plus /> Reel
+                      </button>
+                    )}
+                    {page === "group" && (
+                      <button
+                        className="primary"
+                        onClick={() => act("join", { target })}
+                      >
+                        {joined(target)
+                          ? t("مغادرة", "Leave", "Quitter")
+                          : t("انضمام", "Join", "Rejoindre")}
+                      </button>
+                    )}
+                  </div>
+                  {page === "profile" && (
+                    <>
+                      {row(friend)}
+                      <p>{friend.bio}</p>
+                      <div className="row">
+                        {
+                          list.filter(
+                            (a) => a.kind === "follow" && a.target === target,
+                          ).length
+                        }{" "}
+                        {t("متابع", "followers", "abonnés")} · {posts.length}{" "}
+                        {t("منشور", "posts", "posts")}
+                      </div>
+                      {target === me.id ? (
+                        <button
+                          className="primary"
+                          onClick={() => open("account")}
+                        >
+                          {t(
+                            "تعديل الملف",
+                            "Edit profile",
+                            "Modifier le profil",
+                          )}
+                        </button>
+                      ) : (
+                        !samples.includes(friend) && (
+                          <button
+                            className="primary"
+                            onClick={() => open("chat", target)}
+                          >
+                            <MessageCircle />
+                            {t("مراسلة", "Message", "Message")}
+                          </button>
+                        )
+                      )}
+                    </>
+                  )}
+                  {page === "live" && (
+                    <Live {...{ me, list, act, person, open }} />
+                  )}
+                  {page === "groups" &&
+                    names.map((n) => (
+                      <div key={n} className="between">
+                        {grp(n)}
+                        <button
+                          className="follow"
+                          onClick={() => act("join", { target: n })}
+                        >
+                          {joined(n)
+                            ? t("مغادرة", "Leave", "Quitter")
+                            : t("انضمام", "Join", "Rejoindre")}
+                        </button>
+                      </div>
+                    ))}
+                  {page === "group" && (
+                    <button className="link" onClick={() => open("post")}>
+                      + {add}
+                    </button>
+                  )}
+                  {page === "people" && suggestions.map(row)}
+                  {page === "search" && (
+                    <>
+                      {users
+                        .filter((u) => match(u.name + " " + u.bio + " " + u.id))
+                        .map(row)}
+                      {names.filter(match).map(grp)}
+                    </>
+                  )}
+                  {page === "explore" && (
+                    <>
+                      <div className="row tags">
+                        {topics.map((n) => (
+                          <button
+                            className="follow"
+                            key={n}
+                            onClick={() => go("search", "#" + n)}
+                          >
+                            #{n}
+                          </button>
+                        ))}
+                      </div>
+                      <button className="link" onClick={() => go("people")}>
+                        {suggest}
+                      </button>
+                    </>
+                  )}
+                </section>
+              )}
+              {posts.map((p) => (
+                <Post key={p.id} {...{ p, list, me, person, open, go, act }} />
+              ))}
+              {!posts.length &&
+                !["people", "groups", "live"].includes(page) && (
+                  <div className="box empty">
+                    {t(
+                      "لا توجد منشورات هنا بعد",
+                      "No posts here yet",
+                      "Aucune publication",
+                    )}
+                    <button className="link" onClick={() => go("explore")}>
+                      {t("استكشاف", "Explore", "Explorer")}
+                    </button>
+                  </div>
+                )}
+            </section>
+            <aside className="extras">{left}</aside>
+          </main>
+          <footer>
+            {[House, Compass, Plus, Clapperboard, UserRound].map((Icon, i) => (
+              <button
+                key={i}
+                className={i === 2 ? "primary" : ""}
+                onClick={() =>
+                  i === 2
+                    ? open("post")
+                    : i === 4 && anon
+                      ? open("auth")
+                      : go(
+                          ["home", "explore", "", "reels", "profile"][i],
+                          i === 4 ? me.id : "",
+                        )
+                }
+              >
+                <Icon />
+              </button>
+            ))}
+          </footer>
+          {incoming && !["call", "voice", "answer"].includes(modal) && (
+            <div className="incoming box row">
+              <Video />
+              {person(incoming.uid).name}
+              <button
+                className="link"
+                onClick={() => {
+                  hide([...hidden, incoming.id]);
+                  open("answer", incoming.id);
+                }}
+              >
+                {t("قبول", "Accept", "Accepter")}
+              </button>
+              <button
+                onClick={() => {
+                  hide([...hidden, incoming.id]);
+                  act("signal", {
+                    target: incoming.uid,
+                    body: JSON.stringify({ end: incoming.id }),
+                  });
+                }}
+              >
+                <X />
+              </button>
+            </div>
+          )}
+          {modal && (
+            <Panels
+              key={modal + id}
+              {...{
+                modal,
+                id,
+                close,
+                open,
+                go,
+                act,
+                me,
+                person,
+                users: data.users,
+                list,
+                allStories,
+                allPosts,
+                alerts,
+                weights,
+                devices: data.devices || [],
+                code,
+                setLang,
+                names,
+                group: page === "group" ? target : "",
+                right,
+                searchBox,
+                changeTheme,
+                dark,
+              }}
+            />
+          )}
+        </>
+      )}
     </div>
   );
 }
